@@ -83,6 +83,10 @@ pub struct AppConfig {
     pub enabled_actions: Vec<String>,
     pub excluded_apps: Vec<String>,
     pub openai: OpenAiConfig,
+    #[serde(default)]
+    pub result_width: Option<f64>,
+    #[serde(default)]
+    pub result_height: Option<f64>,
 }
 
 impl Default for AppConfig {
@@ -114,6 +118,8 @@ impl Default for AppConfig {
                 "mstsc.exe".to_string(),
             ],
             openai: OpenAiConfig::default(),
+            result_width: None,
+            result_height: None,
         }
     }
 }

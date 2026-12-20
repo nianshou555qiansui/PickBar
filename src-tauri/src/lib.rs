@@ -133,9 +133,15 @@ fn get_effective_theme(state: State<'_, AppState>) -> String {
 fn update_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    next: AppConfig,
+    mut next: AppConfig,
 ) -> Result<AppConfig, String> {
     let old = state.config.lock().unwrap().clone();
+    if next.result_width.is_none() {
+        next.result_width = old.result_width;
+    }
+    if next.result_height.is_none() {
+        next.result_height = old.result_height;
+    }
     save_config(&app, &next)?;
 
     state.selection_ctrl.enabled.store(next.enabled, Ordering::SeqCst);
@@ -324,14 +330,18 @@ fn trigger_toolbar_action(
         .as_ref()
         .map(|s| (s.x, s.y))
         .unwrap_or((640, 360));
-    let target_h = if is_word { 320.0 } else { 360.0 };
+    let target_w = cfg.result_width.unwrap_or(460.0).clamp(360.0, 1400.0);
+    let target_h = cfg
+        .result_height
+        .unwrap_or(if is_word { 320.0 } else { 360.0 })
+        .clamp(220.0, 1000.0);
 
     let already_visible = app
         .get_webview_window("result")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     if !already_visible {
-        windows::position_near_cursor(&app, "result", cx, cy, 460.0, target_h, false, true);
+        windows::position_near_cursor(&app, "result", cx, cy, target_w, target_h, false, true);
     }
 
     let open_payload = ResultOpenPayload {
@@ -473,7 +483,9 @@ fn submit_screen_capture(
     };
     let request_id = Uuid::new_v4().to_string();
 
-    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, 480.0, 420.0, false, true);
+    let target_w = cfg.result_width.unwrap_or(480.0).clamp(360.0, 1400.0);
+    let target_h = cfg.result_height.unwrap_or(420.0).clamp(220.0, 1000.0);
+    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, target_w, target_h, false, true);
 
     let open_payload = ResultOpenPayload {
         request_id: request_id.clone(),
@@ -757,6 +769,24 @@ fn get_latest_selection(state: State<'_, AppState>) -> Option<SelectionPayload> 
     state.last_selection.lock().unwrap().clone()
 }
 
+#[tauri::command]
+fn save_result_window_size(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if !width.is_finite() || !height.is_finite() {
+        return Ok(());
+    }
+    let w = width.clamp(360.0, 1400.0).round();
+    let h = height.clamp(220.0, 1000.0).round();
+    let mut cfg = state.config.lock().unwrap();
+    cfg.result_width = Some(w);
+    cfg.result_height = Some(h);
+    save_config(&app, &cfg)
+}
+
 // ---------------------------------------------------------------------------
 // Helper routines
 // ---------------------------------------------------------------------------
@@ -773,7 +803,9 @@ fn open_quick_input_window(app: &AppHandle) {
         cfg.default_target_lang.clone()
     };
 
-    windows::position_center_active_monitor(app, "result", 500.0, 440.0);
+    let target_w = cfg.result_width.unwrap_or(500.0).clamp(360.0, 1400.0);
+    let target_h = cfg.result_height.unwrap_or(440.0).clamp(220.0, 1000.0);
+    windows::position_center_active_monitor(app, "result", target_w, target_h);
 
     let open_payload = ResultOpenPayload {
         request_id: Uuid::new_v4().to_string(),
@@ -1234,6 +1266,7 @@ pub fn run() {
             check_for_updates,
             cancel_ai_stream,
             set_result_pinned,
+            save_result_window_size,
             hide_toolbar_window,
             hide_result_window,
             copy_text,

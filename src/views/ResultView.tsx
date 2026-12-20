@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+type ResizeDirection = Parameters<ReturnType<typeof getCurrentWindow>['startResizeDragging']>[0]
 import {
   Check,
   ChevronDown,
@@ -46,6 +48,17 @@ const VISION_TABS = [
   { id: 'ocr_explain', label: '解释图片' }
 ]
 
+const RESIZE_HANDLES: { dir: ResizeDirection; className: string }[] = [
+  { dir: 'North', className: 'resize-handle resize-n' },
+  { dir: 'South', className: 'resize-handle resize-s' },
+  { dir: 'East', className: 'resize-handle resize-e' },
+  { dir: 'West', className: 'resize-handle resize-w' },
+  { dir: 'NorthWest', className: 'resize-handle resize-nw' },
+  { dir: 'NorthEast', className: 'resize-handle resize-ne' },
+  { dir: 'SouthWest', className: 'resize-handle resize-sw' },
+  { dir: 'SouthEast', className: 'resize-handle resize-se' }
+]
+
 const CHANNEL_LABEL: Record<string, string> = {
   doubao_http: '豆包直连流式 · 0 后台浏览器',
   doubao_vision: '豆包原生识图 · 0 后台浏览器',
@@ -80,6 +93,44 @@ export function ResultView() {
   const activeReqRef = useRef<string>('')
   const bodyRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const userResizingRef = useRef<boolean>(false)
+  const resizeSaveTimerRef = useRef<number | null>(null)
+
+  const handleResizeMouseDown = (dir: ResizeDirection) => (e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    userResizingRef.current = true
+    void getCurrentWindow()
+      .startResizeDragging(dir)
+      .catch(() => {
+        userResizingRef.current = false
+      })
+  }
+
+  useEffect(() => {
+    const onResize = () => {
+      if (!userResizingRef.current) return
+      if (resizeSaveTimerRef.current !== null) {
+        window.clearTimeout(resizeSaveTimerRef.current)
+      }
+      resizeSaveTimerRef.current = window.setTimeout(() => {
+        userResizingRef.current = false
+        const width = Math.round(window.innerWidth)
+        const height = Math.round(window.innerHeight)
+        if (width >= 360 && height >= 220) {
+          void invoke('save_result_window_size', { width, height })
+        }
+      }, 240)
+    }
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      if (resizeSaveTimerRef.current !== null) {
+        window.clearTimeout(resizeSaveTimerRef.current)
+      }
+    }
+  }, [])
 
   const refreshHistory = async () => {
     const items = await invoke<HistoryItem[]>('list_history', { limit: 30 })
@@ -310,6 +361,14 @@ export function ResultView() {
   return (
     <div className="result-shell">
       <div className="result-card">
+        {RESIZE_HANDLES.map((h) => (
+          <div
+            key={h.dir}
+            className={h.className}
+            onMouseDown={handleResizeMouseDown(h.dir)}
+            aria-hidden="true"
+          />
+        ))}
         {/* Draggable compact top bar */}
         <div className="result-header" data-tauri-drag-region>
           <div className="result-tabs">
