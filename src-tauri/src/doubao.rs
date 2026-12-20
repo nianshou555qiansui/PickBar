@@ -716,7 +716,19 @@ pub async fn run_ai_stream(
 
     // 0ms instant hit from in-memory LRU cache for repeated lookups / language switches
     let is_cacheable = followup.is_none() && !bypass_cache && action != "search";
-    let cache_key = format!("{:?}|{}|{}|{}", cfg.backend, action, target_lang, text.trim());
+    let model_key = match cfg.backend {
+        BackendKind::Bilibili => effective_bilibili_model(&cfg.bilibili_model),
+        BackendKind::OpenAiCompatible => cfg.openai.model.trim(),
+        BackendKind::Doubao => "",
+    };
+    let cache_key = format!(
+        "{:?}|{}|{}|{}|{}",
+        cfg.backend,
+        model_key,
+        action,
+        target_lang,
+        text.trim()
+    );
     if is_cacheable {
         if let Some(cached) = rt.cache_get(&cache_key) {
             emit(StreamEventPayload {
@@ -742,23 +754,55 @@ pub async fn run_ai_stream(
     }
 
     match cfg.backend {
-        BackendKind::OpenAiCompatible => {
-            if cfg.openai.api_key.trim().is_empty()
-                && !cfg.openai.base_url.contains("127.0.0.1")
-                && !cfg.openai.base_url.contains("localhost")
+        BackendKind::Bilibili | BackendKind::OpenAiCompatible => {
+            let is_bili_backend = cfg.backend == BackendKind::Bilibili;
+            let channel = if is_bili_backend { "bilibili" } else { "openai" };
+            let (base_url, api_key, model) = if is_bili_backend {
+                (
+                    BILIBILI_TRANSLATE_BASE_URL,
+                    "",
+                    effective_bilibili_model(&cfg.bilibili_model),
+                )
+            } else {
+                if cfg.openai.api_key.trim().is_empty()
+                    && !cfg.openai.base_url.contains("127.0.0.1")
+                    && !cfg.openai.base_url.contains("localhost")
+                    && !is_bilibili_translate_url(&cfg.openai.base_url)
+                {
+                    emit(StreamEventPayload {
+                        request_id,
+                        kind: "error".to_string(),
+                        text: None,
+                        channel: Some("openai".to_string()),
+                        conversation_id: None,
+                        error_code: Some("api_error".to_string()),
+                        error: Some(
+                            "请先在设置中填写 API Key（或切换回免 Key 的豆包扫码/哔哩翻译模式）"
+                                .to_string(),
+                        ),
+                    });
+                    return;
+                }
+                (
+                    cfg.openai.base_url.as_str(),
+                    cfg.openai.api_key.as_str(),
+                    cfg.openai.model.trim(),
+                )
+            };
+
+            match stream_chat_completions(
+                &rt.http,
+                base_url,
+                api_key,
+                model,
+                channel,
+                &prompt,
+                &request_id,
+                &app,
+                &mut cancel_rx,
+            )
+            .await
             {
-                emit(StreamEventPayload {
-                    request_id,
-                    kind: "error".to_string(),
-                    text: None,
-                    channel: Some("openai".to_string()),
-                    conversation_id: None,
-                    error_code: Some("api_error".to_string()),
-                    error: Some("请先在设置中填写 API Key（或切换回免 Key 的豆包扫码模式）".to_string()),
-                });
-                return;
-            }
-            match stream_openai_compatible(&rt.http, &cfg, &prompt, &request_id, &app, &mut cancel_rx).await {
                 Ok(full_text) => {
                     if is_cacheable {
                         rt.cache_put(cache_key, full_text.clone());
@@ -773,27 +817,39 @@ pub async fn run_ai_stream(
                             &target_lang,
                         );
                     }
-                    app.state::<crate::AppState>()
-                        .diag
-                        .push(&format!("ai_stream ok via openai action={}", action));
-                    *rt.last_channel.lock().unwrap() = "openai".to_string();
+                    app.state::<crate::AppState>().diag.push(&format!(
+                        "ai_stream ok via {} model={} action={}",
+                        channel, model, action
+                    ));
+                    *rt.last_channel.lock().unwrap() = channel.to_string();
                     emit(StreamEventPayload {
                         request_id,
                         kind: "done".to_string(),
                         text: None,
-                        channel: Some("openai".to_string()),
+                        channel: Some(channel.to_string()),
                         conversation_id: None,
                         error_code: None,
                         error: None,
                     });
                 }
                 Err(DoubaoStreamErr::Cancelled) => {}
+                Err(DoubaoStreamErr::Transport(msg)) => {
+                    emit(StreamEventPayload {
+                        request_id,
+                        kind: "error".to_string(),
+                        text: None,
+                        channel: Some(channel.to_string()),
+                        conversation_id: None,
+                        error_code: Some("api_error".to_string()),
+                        error: Some(msg),
+                    });
+                }
                 Err(e) => {
                     emit(StreamEventPayload {
                         request_id,
                         kind: "error".to_string(),
                         text: None,
-                        channel: Some("openai".to_string()),
+                        channel: Some(channel.to_string()),
                         conversation_id: None,
                         error_code: Some("api_error".to_string()),
                         error: Some(format!("{:?}", e)),
@@ -1610,18 +1666,205 @@ impl DoubaoSseState {
 }
 
 // ---------------------------------------------------------------------------
-// Channel 3: Optional OpenAI-compatible API backend (Volcano Ark, DeepSeek, etc.)
+// Channel 3: OpenAI-compatible & Bilibili Index-Translate streaming backend
 // ---------------------------------------------------------------------------
 
-async fn stream_openai_compatible(
+pub const DEFAULT_BILIBILI_MODEL: &str = "Index-Translate-35B-A3B";
+const BILIBILI_TRANSLATE_BASE_URL: &str = "https://index-translate.bilibili.com/v1";
+const BILIBILI_TRANSLATE_ORIGIN: &str = "https://index-translate.bilibili.com";
+
+pub fn effective_bilibili_model(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        DEFAULT_BILIBILI_MODEL
+    } else {
+        trimmed
+    }
+}
+
+pub fn is_bilibili_translate_url(base_url: &str) -> bool {
+    Url::parse(base_url.trim())
+        .map(|u| {
+            u.scheme() == "https"
+                && u.host_str()
+                    .map(|h| h.eq_ignore_ascii_case("index-translate.bilibili.com"))
+                    .unwrap_or(false)
+                && u.port().is_none()
+        })
+        .unwrap_or(false)
+}
+
+fn is_index_translate_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    lower.starts_with("index-translate-") || lower.starts_with("index-mt-")
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+fn format_chat_http_error(status: reqwest::StatusCode, err_txt: &str, is_bili: bool) -> String {
+    if is_bili {
+        if status.as_u16() == 412 {
+            return "请求被哔哩翻译（Index-Translate）服务端安全策略拦截（HTTP 412），请稍后重试或切换模型/引擎。".to_string();
+        }
+        if status.as_u16() == 429 {
+            return "哔哩翻译公共接口当前触发限流（HTTP 429），请稍后重试或切换模型/引擎。".to_string();
+        }
+    }
+    format!("API 返回 {}: {}", status, truncate_chars(err_txt.trim(), 220))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SseLineOutcome {
+    Done,
+    Delta(String),
+    Error(String),
+    Ignore,
+}
+
+fn extract_json_error(v: &Value) -> Option<String> {
+    let err = v.get("error")?;
+    if let Some(msg) = err.get("message").and_then(Value::as_str) {
+        if !msg.trim().is_empty() {
+            return Some(msg.trim().to_string());
+        }
+    }
+    if let Some(s) = err.as_str() {
+        if !s.trim().is_empty() {
+            return Some(s.trim().to_string());
+        }
+    }
+    None
+}
+
+fn parse_openai_sse_line(line: &str) -> SseLineOutcome {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return SseLineOutcome::Ignore;
+    }
+    let data = match trimmed.strip_prefix("data:") {
+        Some(d) => d.trim(),
+        None => {
+            if trimmed.starts_with('{') {
+                if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+                    if let Some(msg) = extract_json_error(&v) {
+                        return SseLineOutcome::Error(msg);
+                    }
+                }
+            }
+            return SseLineOutcome::Ignore;
+        }
+    };
+    if data == "[DONE]" {
+        return SseLineOutcome::Done;
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(data) {
+        if let Some(msg) = extract_json_error(&v) {
+            return SseLineOutcome::Error(msg);
+        }
+        if let Some(delta) = v
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("delta"))
+            .and_then(|d| d.get("content"))
+            .and_then(Value::as_str)
+        {
+            if !delta.is_empty() {
+                return SseLineOutcome::Delta(delta.to_string());
+            }
+        }
+    }
+    SseLineOutcome::Ignore
+}
+
+fn drain_complete_sse_lines(byte_buf: &mut Vec<u8>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Some(pos) = byte_buf.iter().position(|&b| b == b'\n') {
+        let mut raw_line = byte_buf.drain(..=pos).collect::<Vec<u8>>();
+        if raw_line.last() == Some(&b'\n') {
+            raw_line.pop();
+        }
+        if raw_line.last() == Some(&b'\r') {
+            raw_line.pop();
+        }
+        lines.push(String::from_utf8_lossy(&raw_line).into_owned());
+    }
+    lines
+}
+
+/// Quick health probe for Settings page ("测试连接") on Bilibili Index-Translate.
+pub async fn probe_bilibili(rt: Arc<DoubaoRuntime>, raw_model: &str) -> Result<String, String> {
+    let model = effective_bilibili_model(raw_model);
+    let endpoint = format!("{}/chat/completions", BILIBILI_TRANSLATE_BASE_URL);
+    let body = json!({
+        "model": model,
+        "messages": [
+            { "role": "user", "content": "Translate to Chinese: Hello" }
+        ],
+        "stream": false,
+        "temperature": 0.3,
+        "max_tokens": 16,
+        "chat_template_kwargs": { "enable_thinking": false }
+    });
+
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(ORIGIN, HeaderValue::from_static(BILIBILI_TRANSLATE_ORIGIN));
+    headers.insert(USER_AGENT, HeaderValue::from_static(CHROME_UA));
+
+    let t0 = std::time::Instant::now();
+    let resp = rt
+        .http
+        .post(&endpoint)
+        .timeout(Duration::from_secs(15))
+        .headers(headers)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("连接哔哩翻译失败: {}", e))?;
+
+    if !resp.status().is_success() {
+        let st = resp.status();
+        let err_txt = resp.text().await.unwrap_or_default();
+        return Err(format_chat_http_error(st, &err_txt, true));
+    }
+
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析哔哩翻译响应失败: {}", e))?;
+    if let Some(msg) = extract_json_error(&v) {
+        return Err(format!("哔哩翻译返回错误: {}", msg));
+    }
+    let reply = v
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if reply.is_empty() {
+        return Err("哔哩翻译返回了空内容，请尝试切换模型".to_string());
+    }
+
+    let elapsed = t0.elapsed().as_millis();
+    Ok(format!("连接畅通（{} · {}ms · 原生流式直连）", model, elapsed))
+}
+
+async fn stream_chat_completions(
     http: &reqwest::Client,
-    cfg: &AppConfig,
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    channel: &str,
     prompt: &BuiltPrompt,
     request_id: &str,
     app: &AppHandle,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Result<String, DoubaoStreamErr> {
-    let base = cfg.openai.base_url.trim_end_matches('/');
+    let base = base_url.trim().trim_end_matches('/');
     let endpoint = if base.ends_with("/chat/completions") {
         base.to_string()
     } else {
@@ -1634,23 +1877,32 @@ async fn stream_openai_compatible(
     }
     messages.push(json!({ "role": "user", "content": prompt.user }));
 
+    let is_bili = is_bilibili_translate_url(base);
     let mut body = json!({
-        "model": cfg.openai.model,
+        "model": model,
         "messages": messages,
         "stream": true,
         "temperature": 0.3
     });
 
-    // Disable thinking chain on Volcano Engine Ark for instant translation latency
+    // Disable thinking chain on Volcano Engine Ark & Bilibili Index-Translate for instant latency
     if base.contains("volces.com") {
         body["thinking"] = json!({ "type": "disabled" });
+    }
+    if is_bili || is_index_translate_model(model) {
+        body["chat_template_kwargs"] = json!({ "enable_thinking": false });
     }
 
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-    if !cfg.openai.api_key.trim().is_empty() {
-        if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", cfg.openai.api_key.trim())) {
+    if is_bili {
+        headers.insert(ORIGIN, HeaderValue::from_static(BILIBILI_TRANSLATE_ORIGIN));
+        headers.insert(USER_AGENT, HeaderValue::from_static(CHROME_UA));
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    }
+    if !api_key.trim().is_empty() {
+        if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", api_key.trim())) {
             headers.insert(AUTHORIZATION, v);
         }
     }
@@ -1665,16 +1917,30 @@ async fn stream_openai_compatible(
     if !resp.status().is_success() {
         let st = resp.status();
         let err_txt = resp.text().await.unwrap_or_default();
-        return Err(DoubaoStreamErr::Transport(format!(
-            "API 返回 {}: {}",
-            st,
-            &err_txt[..err_txt.len().min(220)]
+        return Err(DoubaoStreamErr::Transport(format_chat_http_error(
+            st, &err_txt, is_bili,
         )));
     }
 
     let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
+    let mut byte_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut full_text = String::new();
+
+    let emit_delta = |delta: String, full: &mut String| {
+        full.push_str(&delta);
+        let _ = app.emit(
+            "ai:stream",
+            StreamEventPayload {
+                request_id: request_id.to_string(),
+                kind: "delta".to_string(),
+                text: Some(delta),
+                channel: Some(channel.to_string()),
+                conversation_id: None,
+                error_code: None,
+                error: None,
+            },
+        );
+    };
 
     loop {
         let next_chunk = tokio::select! {
@@ -1685,45 +1951,42 @@ async fn stream_openai_compatible(
             break;
         };
         let bytes = chunk_res.map_err(|e| DoubaoStreamErr::Transport(e.to_string()))?;
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        byte_buf.extend_from_slice(&bytes);
 
-        while let Some(pos) = buffer.find('\n') {
-            let line = buffer[..pos].trim_end_matches('\r').trim().to_string();
-            buffer.drain(..=pos);
-
-            let Some(data) = line.strip_prefix("data:") else {
-                continue;
-            };
-            let data = data.trim();
-            if data == "[DONE]" {
-                return Ok(full_text);
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(data) {
-                if let Some(delta) = v
-                    .get("choices")
-                    .and_then(|c| c.get(0))
-                    .and_then(|c| c.get("delta"))
-                    .and_then(|d| d.get("content"))
-                    .and_then(Value::as_str)
-                {
-                    if !delta.is_empty() {
-                        full_text.push_str(delta);
-                        let _ = app.emit(
-                            "ai:stream",
-                            StreamEventPayload {
-                                request_id: request_id.to_string(),
-                                kind: "delta".to_string(),
-                                text: Some(delta.to_string()),
-                                channel: Some("openai".to_string()),
-                                conversation_id: None,
-                                error_code: None,
-                                error: None,
-                            },
-                        );
+        for line in drain_complete_sse_lines(&mut byte_buf) {
+            match parse_openai_sse_line(&line) {
+                SseLineOutcome::Done => {
+                    if full_text.trim().is_empty() {
+                        return Err(DoubaoStreamErr::Transport(
+                            "模型未返回有效内容，请重试或切换模型".to_string(),
+                        ));
                     }
+                    return Ok(full_text);
                 }
+                SseLineOutcome::Delta(delta) => emit_delta(delta, &mut full_text),
+                SseLineOutcome::Error(msg) => {
+                    return Err(DoubaoStreamErr::Transport(format!("API 返回错误: {}", msg)));
+                }
+                SseLineOutcome::Ignore => {}
             }
         }
+    }
+
+    if !byte_buf.is_empty() {
+        let tail = String::from_utf8_lossy(&byte_buf);
+        match parse_openai_sse_line(&tail) {
+            SseLineOutcome::Delta(delta) => emit_delta(delta, &mut full_text),
+            SseLineOutcome::Error(msg) => {
+                return Err(DoubaoStreamErr::Transport(format!("API 返回错误: {}", msg)));
+            }
+            SseLineOutcome::Done | SseLineOutcome::Ignore => {}
+        }
+    }
+
+    if full_text.trim().is_empty() {
+        return Err(DoubaoStreamErr::Transport(
+            "模型未返回有效内容，请稍后重试或切换模型/引擎".to_string(),
+        ));
     }
 
     Ok(full_text)
@@ -2000,18 +2263,26 @@ pub async fn run_vision_stream(
 
     let session = rt.session.lock().unwrap().clone();
     if !session.is_logged_in() {
+        let err_msg = if cfg.backend == BackendKind::Bilibili {
+            "哔哩翻译（Index-Translate）仅支持纯文本翻译，暂不支持截图识图。请扫码登录豆包（将自动用于识图）或切换至支持视觉的 OpenAI 兼容模型。"
+        } else {
+            "尚未登录豆包账号，请先扫码登录即可免费使用截图识图翻译"
+        };
         emit(StreamEventPayload {
             request_id,
             kind: "error".to_string(),
             text: None,
-            channel: Some("doubao_vision".to_string()),
+            channel: Some(if cfg.backend == BackendKind::Bilibili {
+                "bilibili".to_string()
+            } else {
+                "doubao_vision".to_string()
+            }),
             conversation_id: None,
             error_code: Some("not_logged_in".to_string()),
-            error: Some("尚未登录豆包账号，请先扫码登录即可免费使用截图识图翻译".to_string()),
+            error: Some(err_msg.to_string()),
         });
         return;
     }
-
     // Reuse uploaded URI if switching mode/language on the same screenshot (0 re-upload delay!)
     let (uri, cdn_url) = match (cached_img.uploaded_uri, cached_img.uploaded_cdn_url) {
         (Some(u), Some(c)) => (u, c),
@@ -2493,5 +2764,48 @@ mod tests {
             .process_event("gateway-error", r#"{"code":710012001,"message":"expired"}"#)
             .unwrap_err();
         assert!(matches!(err, DoubaoStreamErr::AuthExpired(_)));
+    }
+
+    #[test]
+    fn matches_strict_bilibili_origin_only() {
+        assert!(is_bilibili_translate_url("https://index-translate.bilibili.com/v1"));
+        assert!(is_bilibili_translate_url("https://INDEX-TRANSLATE.BILIBILI.COM/v1/chat/completions"));
+        assert!(!is_bilibili_translate_url("http://index-translate.bilibili.com/v1"));
+        assert!(!is_bilibili_translate_url("https://index-translate.bilibili.com.evil.com/v1"));
+        assert!(!is_bilibili_translate_url("https://evil.com/?q=index-translate.bilibili.com"));
+        assert!(!is_bilibili_translate_url("https://index-translate.bilibili.com:8443/v1"));
+    }
+
+    #[test]
+    fn normalizes_bilibili_model_and_thinking_flag() {
+        assert_eq!(effective_bilibili_model(""), DEFAULT_BILIBILI_MODEL);
+        assert_eq!(effective_bilibili_model("  "), DEFAULT_BILIBILI_MODEL);
+        assert_eq!(effective_bilibili_model("index-mt-2b"), "index-mt-2b");
+        assert!(is_index_translate_model("Index-Translate-35B-A3B"));
+        assert!(is_index_translate_model("index-mt-9b"));
+        assert!(!is_index_translate_model("gpt-4o-mini"));
+    }
+
+    #[test]
+    fn handles_split_utf8_sse_chunks_and_errors() {
+        let full = "data: {\"choices\":[{\"delta\":{\"content\":\"哔哩翻译\"}}]}\n".as_bytes();
+        // Split right inside a 3-byte UTF-8 Chinese character ("翻")
+        let split_at = full.iter().position(|&b| b >= 0x80).unwrap() + 4;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&full[..split_at]);
+        assert!(drain_complete_sse_lines(&mut buf).is_empty());
+
+        buf.extend_from_slice(&full[split_at..]);
+        let lines = drain_complete_sse_lines(&mut buf);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            parse_openai_sse_line(&lines[0]),
+            SseLineOutcome::Delta("哔哩翻译".to_string())
+        );
+        assert_eq!(parse_openai_sse_line("data: [DONE]"), SseLineOutcome::Done);
+        assert_eq!(
+            parse_openai_sse_line(r#"{"error":{"message":"rate limited"}}"#),
+            SseLineOutcome::Error("rate limited".to_string())
+        );
     }
 }

@@ -1,5 +1,11 @@
-export type BackendKind = 'doubao' | 'open_ai_compatible'
+export type BackendKind = 'doubao' | 'bilibili' | 'open_ai_compatible'
 export type DoubaoTransport = 'auto' | 'pure_http_only' | 'on_demand_web_view'
+
+export const BILIBILI_MODELS = [
+  { id: 'Index-Translate-35B-A3B', label: 'Index-Translate-35B-A3B（预览 · 推荐）' },
+  { id: 'index-mt-9b', label: 'Index-Translate-9B（均衡）' },
+  { id: 'index-mt-2b', label: 'Index-Translate-2B（快速）' }
+]
 
 export interface OpenAiConfig {
   baseUrl: string
@@ -11,6 +17,7 @@ export interface AppConfig {
   enabled: boolean
   backend: BackendKind
   doubaoTransport: DoubaoTransport
+  bilibiliModel: string
   defaultTargetLang: string
   theme: 'system' | 'light' | 'dark'
   shortcut: string

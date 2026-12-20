@@ -59,7 +59,7 @@ impl DiagLog {
             "=== PickBar 脱敏诊断报告（不含任何 Cookie、API Key 或划词内容）===\n\
              Version: v{}\n\
              Platform: {} / {}\n\
-             Backend: {:?} | DoubaoTransport: {:?}\n\
+             Backend: {:?} | DoubaoTransport: {:?} | BilibiliModel: {}\n\
              DoubaoLoggedIn: {} (cookies: {}, lastChannel: {}, workerAlive: {})\n\
              Theme: {} | TargetLang: {} | TtsVoice: {}\n\
              Shortcuts: select=`{}` capture=`{}` input=`{}`\n\
@@ -72,6 +72,7 @@ impl DiagLog {
             std::env::consts::ARCH,
             cfg.backend,
             cfg.doubao_transport,
+            crate::doubao::effective_bilibili_model(&cfg.bilibili_model),
             status.logged_in,
             status.cookie_count,
             status.last_channel,

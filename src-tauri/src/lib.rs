@@ -11,9 +11,10 @@ mod windows;
 use config::{load_config, load_doubao_session, save_config, AppConfig, DoubaoStatus};
 use diag::{is_newer_semver, DiagLog, UpdateCheckResult};
 use doubao::{
-    cancel_login_window, logout_doubao, open_captcha_window, open_login_window, probe_doubao,
-    reveal_login_window, run_ai_stream, run_vision_stream, spawn_worker_idle_watchdog,
-    CachedVisionImage, DoubaoRuntime, QrLoginEvent, WorkerChunkMsg,
+    cancel_login_window, is_bilibili_translate_url, logout_doubao, open_captcha_window,
+    open_login_window, probe_bilibili, probe_doubao, reveal_login_window, run_ai_stream,
+    run_vision_stream, spawn_worker_idle_watchdog, CachedVisionImage, DoubaoRuntime, QrLoginEvent,
+    WorkerChunkMsg,
 };
 use history::{HistoryItem, HistoryStore};
 use prompts::resolve_target_language;
@@ -254,6 +255,17 @@ fn destroy_doubao_worker(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 async fn test_doubao_connection(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     probe_doubao(&app, state.doubao.clone()).await
+}
+
+#[tauri::command]
+async fn test_bilibili_connection(
+    state: State<'_, AppState>,
+    model: Option<String>,
+) -> Result<String, String> {
+    let target_model = model
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.config.lock().unwrap().bilibili_model.clone());
+    probe_bilibili(state.doubao.clone(), &target_model).await
 }
 
 #[tauri::command]
@@ -1191,9 +1203,18 @@ pub fn run() {
                 }),
             );
 
-            // First-run onboarding: if Doubao isn't logged in and no OpenAI key configured, lazily open Settings
-            let has_openai_key = !cfg.openai.api_key.trim().is_empty();
-            if !is_logged_in && !has_openai_key {
+            // First-run onboarding: lazily open Settings only when the selected backend isn't ready yet
+            let backend_ready = match cfg.backend {
+                config::BackendKind::Bilibili => true,
+                config::BackendKind::Doubao => is_logged_in,
+                config::BackendKind::OpenAiCompatible => {
+                    !cfg.openai.api_key.trim().is_empty()
+                        || cfg.openai.base_url.contains("127.0.0.1")
+                        || cfg.openai.base_url.contains("localhost")
+                        || is_bilibili_translate_url(&cfg.openai.base_url)
+                }
+            };
+            if !backend_ready {
                 windows::open_settings_window(&handle, &cfg.theme);
             }
 
@@ -1214,6 +1235,7 @@ pub fn run() {
             logout_doubao_account,
             destroy_doubao_worker,
             test_doubao_connection,
+            test_bilibili_connection,
             doubao_report_meta,
             doubao_worker_chunk,
             trigger_toolbar_action,

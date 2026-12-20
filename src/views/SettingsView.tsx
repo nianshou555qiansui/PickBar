@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
@@ -34,6 +34,7 @@ import { speakText } from '../lib/speech'
 import {
   ALL_ACTIONS,
   AppConfig,
+  BILIBILI_MODELS,
   DoubaoStatus,
   DoubaoTransport,
   HistoryItem,
@@ -84,6 +85,7 @@ export function SettingsView() {
   const [platform, setPlatform] = useState<PlatformInfo | null>(null)
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<{ ok: boolean; msg: string } | null>(null)
+  const probeSeqRef = useRef(0)
   const [savingMsg, setSavingMsg] = useState('')
   const [qrState, setQrState] = useState<QrLoginEvent>({ stage: 'idle', dataUrl: null, hint: '' })
 
@@ -195,17 +197,48 @@ export function SettingsView() {
     })
   }
 
+  const switchBackend = (nextBackend: AppConfig['backend']) => {
+    if (!config || config.backend === nextBackend) return
+    probeSeqRef.current += 1
+    setProbing(false)
+    setProbeResult(null)
+    if (nextBackend !== 'doubao' && qrState.stage !== 'idle') {
+      setQrState({ stage: 'idle', dataUrl: null, hint: '' })
+      void invoke('cancel_doubao_login')
+    }
+    void patchConfig({ ...config, backend: nextBackend })
+  }
+
   const handleProbe = async () => {
+    const seq = ++probeSeqRef.current
     setProbing(true)
     setProbeResult(null)
     try {
       const msg = await invoke<string>('test_doubao_connection')
-      setProbeResult({ ok: true, msg })
+      if (probeSeqRef.current === seq) setProbeResult({ ok: true, msg })
     } catch (err) {
-      setProbeResult({ ok: false, msg: String(err) })
+      if (probeSeqRef.current === seq) setProbeResult({ ok: false, msg: String(err) })
     } finally {
-      setProbing(false)
-      invoke<DoubaoStatus>('get_doubao_status').then(setDoubao)
+      if (probeSeqRef.current === seq) {
+        setProbing(false)
+        invoke<DoubaoStatus>('get_doubao_status').then(setDoubao)
+      }
+    }
+  }
+
+  const handleProbeBilibili = async () => {
+    const seq = ++probeSeqRef.current
+    setProbing(true)
+    setProbeResult(null)
+    try {
+      const msg = await invoke<string>('test_bilibili_connection', {
+        model: config?.bilibiliModel || 'Index-Translate-35B-A3B'
+      })
+      if (probeSeqRef.current === seq) setProbeResult({ ok: true, msg })
+    } catch (err) {
+      if (probeSeqRef.current === seq) setProbeResult({ ok: false, msg: String(err) })
+    } finally {
+      if (probeSeqRef.current === seq) setProbing(false)
     }
   }
 
@@ -343,25 +376,34 @@ export function SettingsView() {
                     : '未登录豆包'}
                 </span>
               )}
+              {config.backend === 'bilibili' && (
+                <span className="pill-badge ok">免登录 · 免 API Key</span>
+              )}
             </div>
 
             <div className="segment">
               <button
                 type="button"
                 className={`segment-btn ${config.backend === 'doubao' ? 'active' : ''}`}
-                onClick={() => void patchConfig({ ...config, backend: 'doubao' })}
+                onClick={() => switchBackend('doubao')}
               >
-                豆包账号扫码（免 API Key）
+                豆包扫码（免 Key）
+              </button>
+              <button
+                type="button"
+                className={`segment-btn ${config.backend === 'bilibili' ? 'active' : ''}`}
+                onClick={() => switchBackend('bilibili')}
+              >
+                哔哩翻译（免登录）
               </button>
               <button
                 type="button"
                 className={`segment-btn ${config.backend === 'open_ai_compatible' ? 'active' : ''}`}
-                onClick={() => void patchConfig({ ...config, backend: 'open_ai_compatible' })}
+                onClick={() => switchBackend('open_ai_compatible')}
               >
-                自定义 OpenAI 兼容 API
+                自定义 OpenAI API
               </button>
             </div>
-
             {config.backend === 'doubao' ? (
               <div className="doubao-box">
                 <div className="status-line">
@@ -523,6 +565,58 @@ export function SettingsView() {
                     <option value="on_demand_web_view">按需内置通道</option>
                   </select>
                 </div>
+              </div>
+            ) : config.backend === 'bilibili' ? (
+              <div className="doubao-box">
+                <div className="status-line">
+                  <CheckCircle2
+                    size={13}
+                    style={{ display: 'inline', verticalAlign: '-2px', color: 'var(--success)', marginRight: 5 }}
+                  />
+                  B 站 Index 团队公开的免费翻译大模型（Index-Translate），<strong>无需登录、无需 API Key</strong>，走 Rust 原生流式直连。公共接口可能限流或调整；截图识图若已登录豆包会自动回落豆包识图。
+                </div>
+
+                <div className="field-row" style={{ paddingBottom: 0, borderBottom: 'none' }}>
+                  <div>
+                    <div className="field-label">翻译模型</div>
+                    <div className="field-desc">35B 质量最高，9B 均衡，2B 响应最快</div>
+                  </div>
+                  <select
+                    className="select-input"
+                    value={config.bilibiliModel || 'Index-Translate-35B-A3B'}
+                    onChange={(e) => {
+                      probeSeqRef.current += 1
+                      setProbing(false)
+                      setProbeResult(null)
+                      void patchConfig({
+                        ...config,
+                        bilibiliModel: e.target.value
+                      })
+                    }}
+                  >
+                    {BILIBILI_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={probing}
+                    onClick={() => void handleProbeBilibili()}
+                  >
+                    <Activity size={13} />
+                    {probing ? '测试中…' : '测试连接'}
+                  </button>
+                </div>
+
+                {probeResult && (
+                  <div className={`probe-msg ${probeResult.ok ? 'ok' : 'err'}`}>{probeResult.msg}</div>
+                )}
               </div>
             ) : (
               <div className="form-stack">
