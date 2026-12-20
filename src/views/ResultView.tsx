@@ -93,44 +93,13 @@ export function ResultView() {
   const activeReqRef = useRef<string>('')
   const bodyRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const userResizingRef = useRef<boolean>(false)
-  const resizeSaveTimerRef = useRef<number | null>(null)
 
   const handleResizeMouseDown = (dir: ResizeDirection) => (e: React.MouseEvent) => {
     if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
-    userResizingRef.current = true
-    void getCurrentWindow()
-      .startResizeDragging(dir)
-      .catch(() => {
-        userResizingRef.current = false
-      })
+    void getCurrentWindow().startResizeDragging(dir)
   }
-
-  useEffect(() => {
-    const onResize = () => {
-      if (!userResizingRef.current) return
-      if (resizeSaveTimerRef.current !== null) {
-        window.clearTimeout(resizeSaveTimerRef.current)
-      }
-      resizeSaveTimerRef.current = window.setTimeout(() => {
-        userResizingRef.current = false
-        const width = Math.round(window.innerWidth)
-        const height = Math.round(window.innerHeight)
-        if (width >= 360 && height >= 220) {
-          void invoke('save_result_window_size', { width, height })
-        }
-      }, 240)
-    }
-    window.addEventListener('resize', onResize)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      if (resizeSaveTimerRef.current !== null) {
-        window.clearTimeout(resizeSaveTimerRef.current)
-      }
-    }
-  }, [])
 
   const refreshHistory = async () => {
     const items = await invoke<HistoryItem[]>('list_history', { limit: 30 })
@@ -361,14 +330,6 @@ export function ResultView() {
   return (
     <div className="result-shell">
       <div className="result-card">
-        {RESIZE_HANDLES.map((h) => (
-          <div
-            key={h.dir}
-            className={h.className}
-            onMouseDown={handleResizeMouseDown(h.dir)}
-            aria-hidden="true"
-          />
-        ))}
         {/* Draggable compact top bar */}
         <div className="result-header" data-tauri-drag-region>
           <div className="result-tabs">
@@ -731,6 +692,14 @@ export function ResultView() {
           </div>
         </div>
       </div>
+      {RESIZE_HANDLES.map((h) => (
+        <div
+          key={h.dir}
+          className={h.className}
+          onMouseDown={handleResizeMouseDown(h.dir)}
+          aria-hidden="true"
+        />
+      ))}
     </div>
   )
 }

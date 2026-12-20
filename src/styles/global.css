@@ -173,6 +173,7 @@ select {
 
 /* ==================== Result Popover ==================== */
 .result-shell {
+  position: relative;
   width: 100%;
   height: 100%;
   padding: 6px;
@@ -180,7 +181,6 @@ select {
 }
 
 .result-card {
-  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
@@ -203,33 +203,33 @@ select {
 
 .resize-n {
   top: 0;
-  left: 10px;
-  right: 10px;
-  height: 5px;
+  left: 14px;
+  right: 14px;
+  height: 7px;
   cursor: ns-resize;
 }
 
 .resize-s {
   bottom: 0;
-  left: 10px;
-  right: 10px;
-  height: 6px;
+  left: 14px;
+  right: 14px;
+  height: 7px;
   cursor: ns-resize;
 }
 
 .resize-e {
-  top: 10px;
-  bottom: 10px;
+  top: 14px;
+  bottom: 14px;
   right: 0;
-  width: 6px;
+  width: 7px;
   cursor: ew-resize;
 }
 
 .resize-w {
-  top: 10px;
-  bottom: 10px;
+  top: 14px;
+  bottom: 14px;
   left: 0;
-  width: 6px;
+  width: 7px;
   cursor: ew-resize;
 }
 
@@ -238,8 +238,8 @@ select {
 .resize-sw,
 .resize-se {
   z-index: 45;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 
 .resize-nw {
@@ -269,14 +269,15 @@ select {
 .resize-se::after {
   content: '';
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: 11px;
+  bottom: 11px;
   width: 7px;
   height: 7px;
   border-right: 1.5px solid var(--border-strong);
   border-bottom: 1.5px solid var(--border-strong);
-  border-bottom-right-radius: 2px;
+  border-bottom-right-radius: 5px;
   opacity: 0.55;
+  pointer-events: none;
   transition: opacity 0.15s ease, border-color 0.15s ease;
 }
 
@@ -303,6 +304,13 @@ select {
   display: flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.result-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .result-tab {
@@ -315,6 +323,7 @@ select {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  flex-shrink: 0;
   transition: all 0.12s ease;
 }
 
@@ -333,6 +342,7 @@ select {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .lang-select {
@@ -579,6 +589,10 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dot-green {
@@ -586,6 +600,7 @@ select {
   height: 6px;
   border-radius: 50%;
   background: var(--success);
+  flex-shrink: 0;
 }
 
 .dot-amber {
@@ -593,12 +608,14 @@ select {
   height: 6px;
   border-radius: 50%;
   background: var(--warning);
+  flex-shrink: 0;
 }
 
 .footer-btns {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 /* ==================== Shared Buttons ==================== */

@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
@@ -120,11 +121,14 @@ pub fn position_near_cursor(
             }
         }
 
-        let phys_w = (logical_w * scale).round() as i32;
-        let phys_h = (logical_h * scale).round() as i32;
         let margin = (12.0 * scale).round() as i32;
         let taskbar_pad = (52.0 * scale).round() as i32;
         let gap = (14.0 * scale).round() as i32;
+
+        let max_phys_w = (mon_w - margin * 2).max(1);
+        let max_phys_h = (mon_h - margin - taskbar_pad).max(1);
+        let phys_w = ((logical_w * scale).round() as i32).min(max_phys_w);
+        let phys_h = ((logical_h * scale).round() as i32).min(max_phys_h);
 
         let mut x = cursor_x - phys_w / 2;
         let mut y = if prefer_above {
@@ -147,8 +151,22 @@ pub fn position_near_cursor(
         x = x.clamp(min_x, max_x);
         y = y.clamp(min_y, max_y);
 
+        if label == "result" {
+            let st = app_handle.state::<crate::AppState>();
+            st.programmatic_result_resize.store(true, Ordering::SeqCst);
+            *st.last_result_logical_size.lock().unwrap() = (
+                (phys_w as f64 / scale).round(),
+                (phys_h as f64 / scale).round(),
+            );
+        }
         let _ = win.set_size(PhysicalSize::new(phys_w as u32, phys_h as u32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
+        if label == "result" {
+            app_handle
+                .state::<crate::AppState>()
+                .programmatic_result_resize
+                .store(false, Ordering::SeqCst);
+        }
 
         if steal_focus {
             let _ = win.show();
@@ -394,13 +412,36 @@ pub fn position_center_active_monitor(
             }
         }
 
-        let phys_w = (logical_w * scale).round() as i32;
-        let phys_h = (logical_h * scale).round() as i32;
-        let x = mon_x + (mon_w - phys_w) / 2;
-        let y = mon_y + ((mon_h - phys_h) as f64 * 0.36).round() as i32;
+        let margin = (12.0 * scale).round() as i32;
+        let taskbar_pad = (52.0 * scale).round() as i32;
+        let max_phys_w = (mon_w - margin * 2).max(1);
+        let max_phys_h = (mon_h - margin - taskbar_pad).max(1);
+        let phys_w = ((logical_w * scale).round() as i32).min(max_phys_w);
+        let phys_h = ((logical_h * scale).round() as i32).min(max_phys_h);
 
+        let min_x = mon_x + margin;
+        let max_x = (mon_x + mon_w - phys_w - margin).max(min_x);
+        let min_y = mon_y + margin;
+        let max_y = (mon_y + mon_h - phys_h - taskbar_pad).max(min_y);
+        let x = (mon_x + (mon_w - phys_w) / 2).clamp(min_x, max_x);
+        let y = (mon_y + ((mon_h - phys_h) as f64 * 0.36).round() as i32).clamp(min_y, max_y);
+
+        if label == "result" {
+            let st = app_handle.state::<crate::AppState>();
+            st.programmatic_result_resize.store(true, Ordering::SeqCst);
+            *st.last_result_logical_size.lock().unwrap() = (
+                (phys_w as f64 / scale).round(),
+                (phys_h as f64 / scale).round(),
+            );
+        }
         let _ = win.set_size(PhysicalSize::new(phys_w as u32, phys_h as u32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
+        if label == "result" {
+            app_handle
+                .state::<crate::AppState>()
+                .programmatic_result_resize
+                .store(false, Ordering::SeqCst);
+        }
         let _ = win.show();
         let _ = win.set_focus();
     });
