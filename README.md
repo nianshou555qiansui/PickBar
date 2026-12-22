@@ -12,7 +12,7 @@
 
 <br/>
 
-**⚡️ Windows 安装包仅 2.27 MB · macOS DMG 仅 3.44 MB · 私有内存 8.73 MB · 页内扫码即销毁（0 后台浏览器）· 豆包原生神经语音 + 4K 截图识图 ⚡️**
+**⚡️ Windows 安装包仅 2.29 MB · macOS DMG 仅 3.44 MB · 私有内存 8.73 MB · 页内扫码即销毁（0 后台浏览器）· 豆包原生神经语音 + 4K 截图识图 ⚡️**
 
 [💡 项目初衷](#-项目初衷) •
 [📸 界面与性能实测](#-界面展示与性能实测) •
@@ -75,7 +75,7 @@
 
 | 维度 | 官方重型 AI 客户端 | Electron / Playwright 开源同类 | 传统多源翻译工具 | 🌟 轻划 · PickBar (`v0.3.0`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **安装包体积** | 150 ~ 400 MB | 120 ~ 300 MB | 10 ~ 35 MB | **⚡ Win `~2.3 MB` / macOS `~3.5 MB`**（v0.2.0 实测基准） |
+| **安装包体积** | 150 ~ 400 MB | 120 ~ 300 MB | 10 ~ 35 MB | **⚡ Win `2.29 MB` / macOS `3.44 MB`**（`v0.3.0` 三端云端实测） |
 | **静默常驻内存** | 300 MB ~ 1.2 GB | 250 ~ 800 MB | 30 ~ 120 MB | **⚡ Rust 主进程仅 `8.73 MB`**，设置窗关闭即销毁 |
 | **免 API Key AI 能力** | ✅ 完整能力（但主程序重） | ⚠️ 常驻隐藏浏览器吃内存 | ❌ 大多需自备付费 API Key | **🎯 豆包页内直扫（0 后台浏览器）+ 哔哩翻译免登录直连** |
 | **流式响应速度** | 偶发缓冲 | 易被代理缓冲整段憋出 | 视 API 供应商而定 | **⚡ 直连零缓冲网关**（20–50ms 逐字流式 + 64 条热词 0ms 缓存） |
@@ -188,8 +188,8 @@ PickBar/
 
 ### 1. 下载安装包（推荐）
 前往 **[GitHub Releases](https://github.com/wmuj/PickBar/releases)** 下载对应平台预编译包：
-- **Windows**：`PickBar_*_x64-setup.exe`（仅 ~2.35 MB，直接复用 Windows 10/11 自带 WebView2）
-- **macOS**：`PickBar_*_aarch64.dmg`（Apple Silicon）或 `PickBar_*_x64.dmg`（Intel）
+- **Windows**：`PickBar_0.3.0_x64-setup.exe`（仅 `2.29 MB`，直接复用 Windows 10/11 自带 WebView2）
+- **macOS**：`PickBar_0.3.0_aarch64.dmg`（Apple Silicon，`3.44 MB`）或 `PickBar_0.3.0_x64.dmg`（Intel，`3.62 MB`）
   > macOS 首次使用请在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 **PickBar**；使用截图识图时请同时授权「录屏」权限。
 
 ### 2. 30 秒开箱使用
