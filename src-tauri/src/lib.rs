@@ -382,7 +382,7 @@ async fn synthesize_speech(state: State<'_, AppState>, text: String) -> Result<S
 /// app's menu bar with PickBar's own while the captured screenshot still
 /// contains the previous menu bar — which reads as a duplicated "second row".
 /// As an accessory app PickBar never owns the menu bar, so the desktop keeps
-/// its original appearance (e.g. the WorkBuddy menu bar) and no masking strip
+/// its original appearance (keeping the active app's menu bar) and no masking strip
 /// is needed. Set once at startup: toggling the policy on every OCR invocation
 /// makes macOS re-activate another application and visibly reshuffles windows
 /// on secondary displays.
@@ -827,7 +827,10 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
     }
 
     // Brief pause so floating toolbar/result windows disappear from the desktop screenshot
+    #[cfg(target_os = "macos")]
     std::thread::sleep(Duration::from_millis(140));
+    #[cfg(not(target_os = "macos"))]
+    std::thread::sleep(Duration::from_millis(55));
 
     let t0 = std::time::Instant::now();
     let sess = capture_virtual_screen().map_err(|e| {
@@ -847,6 +850,7 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
         sess.scale,
         sess.menu_inset,
     );
+    let capture_preview_url = sess.preview_url.clone();
     app.state::<AppState>()
         .diag
         .push(&format!("screen_capture {}x{} in {}ms", w, h, capture_ms));
@@ -885,12 +889,23 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
             tokio::time::sleep(Duration::from_millis(1500)).await;
-            if app_fb.get_webview_window("capture").is_some() {
+            let same_session = app_fb
+                .state::<AppState>()
+                .active_capture
+                .lock()
+                .map(|g| {
+                    g.as_ref()
+                        .map(|s| s.preview_url == capture_preview_url)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if same_session && app_fb.get_webview_window("capture").is_some() {
                 windows::reveal_capture_window(&app_fb);
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let _ = &capture_preview_url;
             tokio::time::sleep(Duration::from_millis(260)).await;
             if let Some(win) = app_fb.get_webview_window("capture") {
                 if !win.is_visible().unwrap_or(false) {
@@ -1001,39 +1016,6 @@ fn register_input_shortcut(app: &AppHandle, old: &str, next: &str) -> Result<(),
         }
     })
     .map_err(|e| format!("注册独立查词快捷键 {} 失败: {}", trimmed, e))
-}
-
-/// Global Escape handler: cancels an active screenshot overlay regardless of
-/// whether the borderless/skip-taskbar capture window has keyboard focus (on
-/// macOS its keydown listener may not receive keys when the global hotkey fired
-/// while another app had focus). No-op when no capture session is active.
-fn register_escape_cancel(app: &AppHandle) {
-    let gs = app.global_shortcut();
-    let result = gs.on_shortcut("Escape", move |app, _shortcut, event| {
-        if event.state() != ShortcutState::Pressed {
-            return;
-        }
-        crate::selection::debug_log("escape shortcut pressed");
-        let has_capture = app
-            .state::<AppState>()
-            .active_capture
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false);
-        if has_capture {
-            let app_handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                *app_handle.state::<AppState>().active_capture.lock().unwrap() = None;
-                if let Some(w) = app_handle.get_webview_window("capture") {
-                    let _ = w.destroy();
-                }
-            });
-        }
-    });
-    match result {
-        Ok(_) => crate::selection::debug_log("escape shortcut registered"),
-        Err(e) => crate::selection::debug_log(&format!("escape shortcut register FAILED: {}", e)),
-    }
 }
 
 fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -1222,7 +1204,6 @@ pub fn run() {
             setup_tray(&handle, cfg.enabled)?;
 
             // Register fallback manual shortcut, screenshot OCR shortcut & standalone quick input shortcut
-            register_escape_cancel(&handle);
             let _ = register_manual_shortcut(&handle, "", &cfg.shortcut);
             if cfg.capture_shortcut.trim() != cfg.shortcut.trim() {
                 let _ = register_capture_shortcut(&handle, "", &cfg.capture_shortcut);

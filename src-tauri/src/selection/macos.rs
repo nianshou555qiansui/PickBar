@@ -329,7 +329,7 @@ extern "C" fn event_tap_callback(
                 loc.x.round() as i32,
                 loc.y.round() as i32
             ));
-            if !was_in_self && (is_drag || is_dbl) {
+            if !was_in_self && !is_point_in_own_process(loc.x, loc.y) && (is_drag || is_dbl) {
                 debug_log("mouse candidate -> worker");
                 let _ = ctx.tx.send(MacHookAction::SelectionCandidate {
                     x: loc.x.round() as i32,
@@ -382,13 +382,13 @@ pub fn start_listener(
                 last_up_pos: None,
                 last_up_time: None,
             }));
-            let mask: CGEventMask = (1u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
+            let mouse_mask: CGEventMask = (1u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
                 | (1u64 << K_CG_EVENT_LEFT_MOUSE_UP)
                 | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
-                | (1u64 << K_CG_EVENT_SCROLL_WHEEL)
-                | (1u64 << K_CG_EVENT_KEY_DOWN);
+                | (1u64 << K_CG_EVENT_SCROLL_WHEEL);
+            let mask: CGEventMask = mouse_mask | (1u64 << K_CG_EVENT_KEY_DOWN);
 
-            let tap = CGEventTapCreate(
+            let mut tap = CGEventTapCreate(
                 K_CG_HID_EVENT_TAP,
                 K_CG_HEAD_INSERT_EVENT_TAP,
                 K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
@@ -396,6 +396,20 @@ pub fn start_listener(
                 event_tap_callback,
                 ctx as *mut c_void,
             );
+            if tap.is_null() {
+                // Listening to key-down events may require Input Monitoring permission in
+                // addition to Accessibility on some macOS versions; gracefully degrade to
+                // mouse-only monitoring so text selection still works.
+                debug_log("CGEventTapCreate with KEY_DOWN failed -> retrying mouse-only mask");
+                tap = CGEventTapCreate(
+                    K_CG_HID_EVENT_TAP,
+                    K_CG_HEAD_INSERT_EVENT_TAP,
+                    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                    mouse_mask,
+                    event_tap_callback,
+                    ctx as *mut c_void,
+                );
+            }
             if tap.is_null() {
                 debug_log("CGEventTapCreate FAILED (null) - check Accessibility/Input Monitoring");
                 drop(Box::from_raw(ctx));

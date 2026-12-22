@@ -92,8 +92,15 @@ export function CaptureView() {
     const py = Math.max(0, Math.round(rect.y * scaleY))
     const pw = Math.max(4, Math.round(rect.w * scaleX))
     const ph = Math.max(4, Math.round(rect.h * scaleY))
-    const anchorX = session.originX + Math.round((rect.x + rect.w / 2) * scaleX)
-    const anchorY = session.originY + Math.round((rect.y + rect.h) * scaleY)
+    // On macOS, position_near_cursor and session.originX/Y/menuInset are in logical points,
+    // whereas on Windows they are in physical virtual-desktop pixels.
+    const isMac = /Mac/i.test(navigator.userAgent)
+    const anchorX = isMac
+      ? session.originX + Math.round(rect.x + rect.w / 2)
+      : session.originX + Math.round((rect.x + rect.w / 2) * scaleX)
+    const anchorY = isMac
+      ? session.originY + (session.menuInset ?? 0) + Math.round(rect.y + rect.h)
+      : session.originY + Math.round((rect.y + rect.h) * scaleY)
 
     try {
       await invoke('submit_screen_capture', {

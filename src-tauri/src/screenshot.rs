@@ -273,44 +273,6 @@ fn capture_windows() -> Result<ScreenCaptureSession, String> {
     }
 }
 
-#[cfg(target_os = "macos")]
-/// Strip the pHYs (physical pixel dimensions) chunk from a PNG so browsers render
-/// it at 1:1 CSS pixels instead of scaling by the DPI metadata. Retina screenshots
-/// carry pHYs=144dpi which WKWebView scales up, causing the "zoomed-in" overlay.
-fn strip_png_dpi(png_bytes: &[u8]) -> Vec<u8> {
-    if png_bytes.len() < 8 {
-        return png_bytes.to_vec();
-    }
-    let mut out = Vec::with_capacity(png_bytes.len());
-    out.extend_from_slice(&png_bytes[..8]); // signature
-    let mut pos = 8usize;
-    while pos + 8 <= png_bytes.len() {
-        let len = u32::from_be_bytes([
-            png_bytes[pos],
-            png_bytes[pos + 1],
-            png_bytes[pos + 2],
-            png_bytes[pos + 3],
-        ]) as usize;
-        let chunk_type = &png_bytes[pos + 4..pos + 8];
-        let chunk_end = pos + 12 + len;
-        if chunk_end > png_bytes.len() {
-            // Malformed/truncated: keep the remainder verbatim.
-            out.extend_from_slice(&png_bytes[pos..]);
-            break;
-        }
-        // Skip pHYs (DPI) and sRGB/gAMA/cHRM colour-adjustment chunks that can
-        // shift appearance; keep everything else (IHDR/IDAT/IEND/tEXt).
-        if chunk_type != b"pHYs" {
-            out.extend_from_slice(&png_bytes[pos..chunk_end]);
-        }
-        pos = chunk_end;
-        if chunk_type == b"IEND" {
-            break;
-        }
-    }
-    out
-}
-
 /// Height of the system menu bar on the display whose top-left corner and width
 /// match the given CGDisplay bounds, in logical points.
 ///
@@ -391,6 +353,7 @@ fn menu_bar_inset_for_display(origin_x: i32, origin_y: i32, width: u32, fallback
     fallback
 }
 
+#[cfg(target_os = "macos")]
 fn capture_macos() -> Result<ScreenCaptureSession, String> {
     // Capture the display that currently contains the mouse cursor, instead of a
     // single window spanning the whole virtual desktop. A window that crosses two
@@ -486,10 +449,6 @@ fn capture_macos() -> Result<ScreenCaptureSession, String> {
         (w, h, out)
     };
 
-    // Encode the RGBA buffer to PNG for the zero-copy preview protocol and
-    // strip DPI metadata so WKWebView renders the overlay at 1:1 (no zoom).
-    let png_bytes = strip_png_dpi(&encode_rgba_to_png(&rgba, img_w, img_h)?);
-
     // `width`/`height` from CGDisplay bounds are LOGICAL points; the captured
     // image is PHYSICAL pixels (2x on Retina, 1x on external). Derive the real
     // scale from their ratio so the overlay can be sized in logical points
@@ -520,15 +479,17 @@ fn capture_macos() -> Result<ScreenCaptureSession, String> {
         if chosen_is_main { 33 } else { 0 },
     );
     let crop_rows = ((menu_points as f32 * scale).round() as u32).min(img_h / 4);
-    let (rgba, preview_bytes, cap_height) = if crop_rows > 0 {
+    let (rgba, cap_height) = if crop_rows > 0 {
         let offset = crop_rows as usize * (img_w as usize) * 4;
         let clipped: Vec<u8> = rgba[offset.min(rgba.len())..].to_vec();
         let h = img_h - crop_rows;
-        let png = encode_rgba_to_png(&clipped, img_w, h)?;
-        (clipped, png, h)
+        (clipped, h)
     } else {
-        (rgba, png_bytes, img_h)
+        (rgba, img_h)
     };
+    // Encode only once (after menu-bar cropping). Rust's `png` encoder omits pHYs
+    // metadata by default, so WKWebView renders the preview 1:1 without zoom.
+    let preview_bytes = encode_rgba_to_png(&rgba, img_w, cap_height)?;
 
     let menu_inset = if crop_rows > 0 { menu_points } else { 0 };
 

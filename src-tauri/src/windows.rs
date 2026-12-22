@@ -1,7 +1,8 @@
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+#[cfg(not(target_os = "windows"))]
+use tauri::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalSize};
 
@@ -518,8 +519,8 @@ pub fn position_center_active_monitor(
             let x = mx as f64 + (mw as f64 - w) / 2.0;
             let y = my as f64 + (mh as f64 - h) * 0.36;
 
-            let _ = win.set_size(LogicalSize::new(w, h));
             let _ = win.set_position(LogicalPosition::new(x, y));
+            let _ = win.set_size(LogicalSize::new(w, h));
             let _ = win.show();
             let _ = win.set_focus();
         }
@@ -630,6 +631,7 @@ pub fn position_capture_window(
 
         #[cfg(target_os = "windows")]
         {
+            let _ = (scale, menu_inset);
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, HWND_TOPMOST, SWP_SHOWWINDOW,
@@ -688,6 +690,7 @@ pub fn position_capture_window(
 
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
         {
+            let _ = (scale, menu_inset);
             let _ = win.set_position(LogicalPosition::new(origin_x, origin_y));
             let _ = win.set_size(LogicalSize::new(width, height));
             let _ = win.set_always_on_top(true);

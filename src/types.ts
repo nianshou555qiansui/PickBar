@@ -47,6 +47,8 @@ export interface ScreenCaptureSession {
   originY: number
   width: number
   height: number
+  scale?: number
+  menuInset?: number
   previewUrl: string
 }
 
