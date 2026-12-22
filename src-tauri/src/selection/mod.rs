@@ -22,6 +22,7 @@ pub enum SelectionSignal {
     Selected(SelectionPayload),
     OutsideClick,
     /// Escape pressed (used to cancel an active capture overlay on macOS).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Escape,
 }
 

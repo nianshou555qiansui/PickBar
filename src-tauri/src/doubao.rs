@@ -698,7 +698,19 @@ pub async fn run_ai_stream(
     bypass_cache: bool,
 ) {
     let mut cancel_rx = rt.register_new_cancel_token();
-    let prompt = build_action_prompt(&action, &text, &target_lang, followup.as_deref());
+    let custom_prompt = cfg
+        .custom_prompts
+        .get(&action)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let prompt = build_action_prompt(
+        &action,
+        &text,
+        &target_lang,
+        followup.as_deref(),
+        custom_prompt,
+    );
 
     let emit = |payload: StreamEventPayload| {
         let _ = app.emit("ai:stream", payload);
@@ -722,11 +734,12 @@ pub async fn run_ai_stream(
         BackendKind::Doubao => "",
     };
     let cache_key = format!(
-        "{:?}|{}|{}|{}|{}",
+        "{:?}|{}|{}|{}|{}|{}",
         cfg.backend,
         model_key,
         action,
         target_lang,
+        custom_prompt.unwrap_or(""),
         text.trim()
     );
     if is_cacheable {

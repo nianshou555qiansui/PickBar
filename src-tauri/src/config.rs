@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub excluded_apps: Vec<String>,
     pub openai: OpenAiConfig,
     #[serde(default)]
+    pub custom_prompts: HashMap<String, String>,
+    #[serde(default)]
     pub result_width: Option<f64>,
     #[serde(default)]
     pub result_height: Option<f64>,
@@ -126,6 +128,7 @@ impl Default for AppConfig {
                 "mstsc.exe".to_string(),
             ],
             openai: OpenAiConfig::default(),
+            custom_prompts: HashMap::new(),
             result_width: None,
             result_height: None,
         }

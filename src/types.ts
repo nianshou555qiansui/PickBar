@@ -28,6 +28,7 @@ export interface AppConfig {
   enabledActions: string[]
   excludedApps: string[]
   openai: OpenAiConfig
+  customPrompts?: Record<string, string>
   resultWidth?: number | null
   resultHeight?: number | null
 }
@@ -117,6 +118,76 @@ export interface ActionMeta {
   label: string
   shortLabel: string
 }
+
+export interface CustomPromptActionMeta {
+  id: string
+  label: string
+  placeholder: string
+  presets: { name: string; prompt: string }[]
+}
+
+export const CUSTOM_PROMPT_ACTIONS: CustomPromptActionMeta[] = [
+  {
+    id: 'translate',
+    label: '翻译',
+    placeholder: '留空使用内置翻译提示词。例如：请翻译为{lang}，并附带简要句子结构分析和重点词汇：\n{text}',
+    presets: [
+      {
+        name: '翻译 + 句法与重点词',
+        prompt:
+          '请将以下内容准确、自然地翻译为{lang}，并在译文下方补充：\n1. 句子结构简要分析（主干与从句/修饰关系）\n2. 2~4 个重点词汇或短语（附音标、词性与简明释义）\n\n{text}'
+      },
+      {
+        name: '学术论文精翻',
+        prompt: '请以专业学术论文风格将以下文本翻译为{lang}，保持术语准确严谨，只输出译文：\n{text}'
+      }
+    ]
+  },
+  {
+    id: 'explain',
+    label: '解释',
+    placeholder: '留空使用内置解释提示词。支持 {text}（选中文本）与 {lang}（目标语言）',
+    presets: [
+      {
+        name: '通俗类比 + 实例',
+        prompt: '请用通俗易懂的语言解释以下内容，先一句话概括核心含义，再给一个贴近生活或工程实践的例子：\n{text}'
+      }
+    ]
+  },
+  {
+    id: 'summarize',
+    label: '总结',
+    placeholder: '留空使用内置总结提示词。支持 {text}（选中文本）',
+    presets: [
+      {
+        name: 'TL;DR + 三条结论',
+        prompt: '请用一句话给出核心结论（TL;DR），再列出不超过 3 条关键要点：\n{text}'
+      }
+    ]
+  },
+  {
+    id: 'search',
+    label: '搜索',
+    placeholder: '留空使用内置搜索提示词。支持 {text}（选中文本）',
+    presets: [
+      {
+        name: '要点速查',
+        prompt: '请围绕以下关键词给出清晰、客观、结构化的背景说明与最新关键事实：\n{text}'
+      }
+    ]
+  },
+  {
+    id: 'polish',
+    label: '润色',
+    placeholder: '留空使用内置润色提示词。支持 {text}（选中文本）',
+    presets: [
+      {
+        name: '职场邮件润色',
+        prompt: '请在不改变原意的前提下，将以下文本润色得更加礼貌、专业、简洁，适合正式邮件沟通，只输出润色结果：\n{text}'
+      }
+    ]
+  }
+]
 
 export const ALL_ACTIONS: ActionMeta[] = [
   { id: 'translate', label: '翻译', shortLabel: '翻译' },

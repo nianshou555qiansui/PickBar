@@ -958,6 +958,36 @@ select {
   font-weight: 600;
 }
 
+.chip-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--success);
+  vertical-align: middle;
+}
+
+.prompt-textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+  min-height: 82px;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+
+.prompt-textarea:focus {
+  border-color: var(--accent);
+}
+
 /* Toggle Switch */
 .switch {
   position: relative;

@@ -14,6 +14,7 @@ import {
   Keyboard,
   Loader2,
   LogOut,
+  MessageSquareText,
   Plus,
   Power,
   QrCode,
@@ -35,6 +36,7 @@ import {
   ALL_ACTIONS,
   AppConfig,
   BILIBILI_MODELS,
+  CUSTOM_PROMPT_ACTIONS,
   DoubaoStatus,
   DoubaoTransport,
   HistoryItem,
@@ -88,6 +90,10 @@ export function SettingsView() {
   const probeSeqRef = useRef(0)
   const [savingMsg, setSavingMsg] = useState('')
   const [qrState, setQrState] = useState<QrLoginEvent>({ stage: 'idle', dataUrl: null, hint: '' })
+
+  // Custom prompts editor
+  const [promptAction, setPromptAction] = useState<string>('translate')
+  const [promptDraft, setPromptDraft] = useState<string>('')
 
   // Blacklist input
   const [newExcluded, setNewExcluded] = useState('')
@@ -195,6 +201,24 @@ export function SettingsView() {
       ...config,
       excludedApps: config.excludedApps.filter((x) => x !== name)
     })
+  }
+
+  const currentSavedPrompt = config?.customPrompts?.[promptAction] ?? ''
+
+  useEffect(() => {
+    setPromptDraft(currentSavedPrompt)
+  }, [promptAction, currentSavedPrompt])
+
+  const saveCustomPrompt = async (actionId: string, rawText: string) => {
+    if (!config) return
+    const trimmed = rawText.trim()
+    const nextPrompts: Record<string, string> = { ...(config.customPrompts || {}) }
+    if (trimmed) {
+      nextPrompts[actionId] = trimmed
+    } else {
+      delete nextPrompts[actionId]
+    }
+    await patchConfig({ ...config, customPrompts: nextPrompts })
   }
 
   const switchBackend = (nextBackend: AppConfig['backend']) => {
@@ -377,7 +401,7 @@ export function SettingsView() {
                 </span>
               )}
               {config.backend === 'bilibili' && (
-                <span className="pill-badge ok">免登录 · 免 API Key</span>
+                <span className="pill-badge ok">免登录 · 实验性公共通道</span>
               )}
             </div>
 
@@ -573,7 +597,7 @@ export function SettingsView() {
                     size={13}
                     style={{ display: 'inline', verticalAlign: '-2px', color: 'var(--success)', marginRight: 5 }}
                   />
-                  B 站 Index 团队公开的免费翻译大模型（Index-Translate），<strong>无需登录、无需 API Key</strong>，走 Rust 原生流式直连。公共接口可能限流或调整；截图识图若已登录豆包会自动回落豆包识图。
+                  B 站 Index 团队公开的免费翻译大模型（Index-Translate），<strong>无需登录、无需 API Key</strong>，走 Rust 原生流式直连。主打纯文本翻译（联网搜索/复杂问答建议用豆包或自定义通用模型）；实验性公共接口可能限流或调整，截图识图若已登录豆包会自动回落豆包识图。
                 </div>
 
                 <div className="field-row" style={{ paddingBottom: 0, borderBottom: 'none' }}>
@@ -853,7 +877,98 @@ export function SettingsView() {
             </div>
           </section>
 
-          {/* Section 3: App Blacklist */}
+          {/* Section 3: Custom Prompts */}
+          {(() => {
+            const customMap = config.customPrompts || {}
+            const activeMeta =
+              CUSTOM_PROMPT_ACTIONS.find((a) => a.id === promptAction) || CUSTOM_PROMPT_ACTIONS[0]
+            const customCount = Object.values(customMap).filter((v) => v && v.trim()).length
+            const isDirty = promptDraft.trim() !== (customMap[activeMeta.id] ?? '').trim()
+            return (
+              <section className="card">
+                <div className="card-title-row">
+                  <div className="card-title">
+                    <MessageSquareText size={15} />
+                    自定义提示词（Prompt）
+                  </div>
+                  <span className={`pill-badge ${customCount > 0 ? 'ok' : 'neutral'}`}>
+                    {customCount > 0 ? `已自定义 ${customCount} 项` : '使用内置默认'}
+                  </span>
+                </div>
+                <div className="field-desc" style={{ marginBottom: 10 }}>
+                  按动作自定义 AI 提示词，支持 <code>{'{text}'}</code>（选中文本，未写时自动附在末尾）与{' '}
+                  <code>{'{lang}'}</code>（目标语言）。留空即恢复内置默认；配置自定义提示词后，豆包会自动切换为自定义指令模式。
+                </div>
+
+                <div className="action-chips" style={{ marginBottom: 10 }}>
+                  {CUSTOM_PROMPT_ACTIONS.map((a) => {
+                    const hasCustom = Boolean(customMap[a.id]?.trim())
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`chip ${promptAction === a.id ? 'active' : ''}`}
+                        onClick={() => setPromptAction(a.id)}
+                      >
+                        {a.label}
+                        {hasCustom && <span className="chip-dot" title="已配置自定义提示词" />}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <textarea
+                  className="prompt-textarea"
+                  rows={4}
+                  value={promptDraft}
+                  placeholder={activeMeta.placeholder}
+                  onChange={(e) => setPromptDraft(e.target.value)}
+                />
+
+                <div className="preset-row" style={{ marginTop: 8 }}>
+                  <span className="preset-label">快捷模板：</span>
+                  {activeMeta.presets.map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      className="chip"
+                      style={{ height: 23, fontSize: 11 }}
+                      onClick={() => {
+                        setPromptDraft(preset.prompt)
+                        void saveCustomPrompt(activeMeta.id, preset.prompt)
+                      }}
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="btn-row" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={!isDirty}
+                    onClick={() => void saveCustomPrompt(activeMeta.id, promptDraft)}
+                  >
+                    保存提示词
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!customMap[activeMeta.id]?.trim() && !promptDraft.trim()}
+                    onClick={() => {
+                      setPromptDraft('')
+                      void saveCustomPrompt(activeMeta.id, '')
+                    }}
+                  >
+                    恢复默认
+                  </button>
+                </div>
+              </section>
+            )
+          })()}
+
+          {/* Section 4: App Blacklist */}
           <section className="card">
             <div className="card-title-row">
               <div className="card-title">

@@ -78,11 +78,15 @@ pub struct BuiltPrompt {
 }
 
 /// Build clean, direct, zero-chatter prompts for PickBar actions.
+/// When `custom_prompt` is non-empty (and no follow-up is active), it overrides the
+/// built-in action prompt and disables Doubao's native `chat_ability` so the model
+/// follows the user's custom instructions verbatim.
 pub fn build_action_prompt(
     action: &str,
     text: &str,
     target_lang: &str,
     followup: Option<&str>,
+    custom_prompt: Option<&str>,
 ) -> BuiltPrompt {
     let trimmed = text.trim();
 
@@ -90,6 +94,25 @@ pub fn build_action_prompt(
         return BuiltPrompt {
             system: "你是轻划 AI 助手，回答简洁、准确、重点清晰。".to_string(),
             user: format!("针对以下文本：\n「{}」\n\n用户追问：{}", trimmed, q),
+            native_cmd: None,
+            ability_type: None,
+            ability_param: None,
+            reference_text: None,
+        };
+    }
+
+    if let Some(tpl) = custom_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+        let lang_name = target_language_label(target_lang);
+        let rendered = tpl.replace("{lang}", lang_name);
+        let user = if rendered.contains("{text}") {
+            rendered.replace("{text}", trimmed)
+        } else {
+            format!("{}\n\n{}", rendered, trimmed)
+        };
+        return BuiltPrompt {
+            system: "你是轻划 AI 助手，请严格按用户要求处理给定文本，输出清晰、准确、简洁。"
+                .to_string(),
+            user,
             native_cmd: None,
             ability_type: None,
             ability_param: None,
@@ -339,5 +362,53 @@ mod tests {
             "zh"
         );
         assert_eq!(resolve_target_language("Hello", Some("ja"), "auto"), "ja");
+    }
+
+    #[test]
+    fn applies_custom_prompt_with_placeholders_and_disables_native_ability() {
+        let p = build_action_prompt(
+            "translate",
+            "Serendipity happens unexpectedly.",
+            "zh",
+            None,
+            Some("请将以下内容翻译为{lang}，并分析句子结构与重点词汇：\n{text}"),
+        );
+        assert!(p.ability_type.is_none());
+        assert!(p.native_cmd.is_none());
+        assert!(p.user.contains("中文（简体）"));
+        assert!(p.user.contains("Serendipity happens unexpectedly."));
+        assert!(!p.user.contains("{lang}"));
+        assert!(!p.user.contains("{text}"));
+    }
+
+    #[test]
+    fn appends_selected_text_when_custom_prompt_omits_text_placeholder() {
+        let p = build_action_prompt(
+            "translate",
+            "Hello world",
+            "zh",
+            None,
+            Some("翻译为{lang}并标出重点词"),
+        );
+        assert_eq!(p.user, "翻译为中文（简体）并标出重点词\n\nHello world");
+        assert!(p.ability_type.is_none());
+    }
+
+    #[test]
+    fn ignores_blank_custom_prompt_and_keeps_builtin_default() {
+        let p = build_action_prompt("translate", "Hello world", "zh", None, Some("   \n\t "));
+        assert_eq!(p.ability_type, Some(101));
+    }
+
+    #[test]
+    fn followup_takes_precedence_over_custom_prompt() {
+        let p = build_action_prompt(
+            "translate",
+            "Hello world",
+            "zh",
+            Some("再举两个例句"),
+            Some("翻译为{lang}：{text}"),
+        );
+        assert!(p.user.contains("用户追问：再举两个例句"));
     }
 }

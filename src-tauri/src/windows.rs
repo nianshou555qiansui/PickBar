@@ -904,6 +904,7 @@ pub fn position_capture_window(
 /// `position_capture_window` to fully opaque in one step and only then gives
 /// it keyboard focus / mouse input; other platforms just focus it (they were
 /// already shown by `position_capture_window`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn reveal_capture_window(app: &AppHandle) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
