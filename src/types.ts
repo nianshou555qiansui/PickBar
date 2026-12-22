@@ -21,6 +21,8 @@ export interface AppConfig {
   enabledActions: string[]
   excludedApps: string[]
   openai: OpenAiConfig
+  resultWidth?: number | null
+  resultHeight?: number | null
 }
 
 export interface HistoryItem {

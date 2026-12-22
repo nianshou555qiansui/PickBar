@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+type ResizeDirection = Parameters<ReturnType<typeof getCurrentWindow>['startResizeDragging']>[0]
 import {
   Check,
   ChevronDown,
@@ -46,6 +48,17 @@ const VISION_TABS = [
   { id: 'ocr_explain', label: '解释图片' }
 ]
 
+const RESIZE_HANDLES: { dir: ResizeDirection; className: string }[] = [
+  { dir: 'North', className: 'resize-handle resize-n' },
+  { dir: 'South', className: 'resize-handle resize-s' },
+  { dir: 'East', className: 'resize-handle resize-e' },
+  { dir: 'West', className: 'resize-handle resize-w' },
+  { dir: 'NorthWest', className: 'resize-handle resize-nw' },
+  { dir: 'NorthEast', className: 'resize-handle resize-ne' },
+  { dir: 'SouthWest', className: 'resize-handle resize-sw' },
+  { dir: 'SouthEast', className: 'resize-handle resize-se' }
+]
+
 const CHANNEL_LABEL: Record<string, string> = {
   doubao_http: '豆包直连流式 · 0 后台浏览器',
   doubao_vision: '豆包原生识图 · 0 后台浏览器',
@@ -80,6 +93,13 @@ export function ResultView() {
   const activeReqRef = useRef<string>('')
   const bodyRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  const handleResizeMouseDown = (dir: ResizeDirection) => (e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    void getCurrentWindow().startResizeDragging(dir)
+  }
 
   const refreshHistory = async () => {
     const items = await invoke<HistoryItem[]>('list_history', { limit: 30 })
@@ -672,6 +692,14 @@ export function ResultView() {
           </div>
         </div>
       </div>
+      {RESIZE_HANDLES.map((h) => (
+        <div
+          key={h.dir}
+          className={h.className}
+          onMouseDown={handleResizeMouseDown(h.dir)}
+          aria-hidden="true"
+        />
+      ))}
     </div>
   )
 }

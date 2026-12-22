@@ -23,7 +23,7 @@ use selection::{
     stop_listener, SelectionControl, SelectionPayload, SelectionSignal,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::image::Image;
@@ -44,8 +44,30 @@ pub struct AppState {
     pub last_selection: Mutex<Option<SelectionPayload>>,
     pub active_capture: Mutex<Option<ScreenCaptureSession>>,
     pub result_pinned: AtomicBool,
+    pub ignore_result_resize_until: Mutex<Option<std::time::Instant>>,
+    pub last_result_logical_size: Mutex<(f64, f64)>,
+    pub result_resize_gen: AtomicU64,
     pub is_quitting: AtomicBool,
     pub tray_enabled_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+}
+
+const RESULT_MIN_WIDTH: f64 = 360.0;
+const RESULT_MAX_WIDTH: f64 = 1400.0;
+const RESULT_MIN_HEIGHT: f64 = 220.0;
+const RESULT_MAX_HEIGHT: f64 = 1000.0;
+
+fn resolve_result_size(cfg: &AppConfig, default_w: f64, default_h: f64) -> (f64, f64) {
+    let w = cfg
+        .result_width
+        .filter(|v| v.is_finite())
+        .unwrap_or(default_w)
+        .clamp(RESULT_MIN_WIDTH, RESULT_MAX_WIDTH);
+    let h = cfg
+        .result_height
+        .filter(|v| v.is_finite())
+        .unwrap_or(default_h)
+        .clamp(RESULT_MIN_HEIGHT, RESULT_MAX_HEIGHT);
+    (w, h)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,9 +155,11 @@ fn get_effective_theme(state: State<'_, AppState>) -> String {
 fn update_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    next: AppConfig,
+    mut next: AppConfig,
 ) -> Result<AppConfig, String> {
     let old = state.config.lock().unwrap().clone();
+    next.result_width = old.result_width;
+    next.result_height = old.result_height;
     save_config(&app, &next)?;
 
     state.selection_ctrl.enabled.store(next.enabled, Ordering::SeqCst);
@@ -324,14 +348,14 @@ fn trigger_toolbar_action(
         .as_ref()
         .map(|s| (s.x, s.y))
         .unwrap_or((640, 360));
-    let target_h = if is_word { 320.0 } else { 360.0 };
+    let (target_w, target_h) = resolve_result_size(&cfg, 460.0, if is_word { 320.0 } else { 360.0 });
 
     let already_visible = app
         .get_webview_window("result")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     if !already_visible {
-        windows::position_near_cursor(&app, "result", cx, cy, 460.0, target_h, false, true);
+        windows::position_near_cursor(&app, "result", cx, cy, target_w, target_h, false, true);
     }
 
     let open_payload = ResultOpenPayload {
@@ -501,7 +525,8 @@ fn submit_screen_capture(
     };
     let request_id = Uuid::new_v4().to_string();
 
-    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, 480.0, 420.0, false, true);
+    let (target_w, target_h) = resolve_result_size(&cfg, 480.0, 420.0);
+    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, target_w, target_h, false, true);
 
     let open_payload = ResultOpenPayload {
         request_id: request_id.clone(),
@@ -808,7 +833,8 @@ fn open_quick_input_window(app: &AppHandle) {
         cfg.default_target_lang.clone()
     };
 
-    windows::position_center_active_monitor(app, "result", 500.0, 440.0);
+    let (target_w, target_h) = resolve_result_size(&cfg, 500.0, 440.0);
+    windows::position_center_active_monitor(app, "result", target_w, target_h);
 
     let open_payload = ResultOpenPayload {
         request_id: Uuid::new_v4().to_string(),
@@ -1194,6 +1220,12 @@ pub fn run() {
                 last_selection: Mutex::new(None),
                 active_capture: Mutex::new(None),
                 result_pinned: AtomicBool::new(false),
+                ignore_result_resize_until: Mutex::new(None),
+                last_result_logical_size: Mutex::new((
+                    cfg.result_width.unwrap_or(460.0),
+                    cfg.result_height.unwrap_or(340.0),
+                )),
+                result_resize_gen: AtomicU64::new(0),
                 is_quitting: AtomicBool::new(false),
                 tray_enabled_item: Mutex::new(None),
             });
@@ -1201,6 +1233,67 @@ pub fn run() {
             if let Some(toolbar_win) = app.get_webview_window("toolbar") {
                 windows::configure_no_activate_window(&toolbar_win);
                 windows::install_toolbar_drag_monitor(&toolbar_win);
+            }
+
+            if let Some(result_win) = app.get_webview_window("result") {
+                let h_res = handle.clone();
+                let win_ref = result_win.clone();
+                result_win.on_window_event(move |ev| {
+                    if let tauri::WindowEvent::Resized(phys) = ev {
+                        let st = h_res.state::<AppState>();
+                        let suppressed = st
+                            .ignore_result_resize_until
+                            .lock()
+                            .unwrap()
+                            .map(|until| std::time::Instant::now() < until)
+                            .unwrap_or(false);
+                        if suppressed {
+                            return;
+                        }
+                        if !win_ref.is_visible().unwrap_or(false) {
+                            return;
+                        }
+                        let scale = win_ref.scale_factor().unwrap_or(1.0);
+                        if !scale.is_finite() || scale <= 0.0 {
+                            return;
+                        }
+                        let raw_w = (phys.width as f64 / scale).round();
+                        let raw_h = (phys.height as f64 / scale).round();
+                        if raw_w < 300.0 || raw_h < 180.0 {
+                            return;
+                        }
+                        let w = raw_w.clamp(RESULT_MIN_WIDTH, RESULT_MAX_WIDTH);
+                        let h = raw_h.clamp(RESULT_MIN_HEIGHT, RESULT_MAX_HEIGHT);
+                        {
+                            let mut last = st.last_result_logical_size.lock().unwrap();
+                            if (w - last.0).abs() <= 1.0 && (h - last.1).abs() <= 1.0 {
+                                return;
+                            }
+                            *last = (w, h);
+                        }
+                        let gen = st.result_resize_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                        let h_save = h_res.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(240)).await;
+                            let st = h_save.state::<AppState>();
+                            if st.result_resize_gen.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            let snapshot = {
+                                let mut cfg = st.config.lock().unwrap();
+                                if cfg.result_width == Some(w) && cfg.result_height == Some(h) {
+                                    return;
+                                }
+                                cfg.result_width = Some(w);
+                                cfg.result_height = Some(h);
+                                cfg.clone()
+                            };
+                            if save_config(&h_save, &snapshot).is_ok() {
+                                let _ = h_save.emit("config:changed", &snapshot);
+                            }
+                        });
+                    }
+                });
             }
 
             // Apply true OS dark/light theme immediately to all windows & start watcher
@@ -1364,4 +1457,30 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_and_clamps_result_window_size() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(resolve_result_size(&cfg, 460.0, 320.0), (460.0, 320.0));
+
+        cfg.result_width = Some(640.0);
+        cfg.result_height = Some(520.0);
+        assert_eq!(resolve_result_size(&cfg, 460.0, 320.0), (640.0, 520.0));
+
+        cfg.result_width = Some(100.0);
+        cfg.result_height = Some(9999.0);
+        assert_eq!(
+            resolve_result_size(&cfg, 460.0, 320.0),
+            (RESULT_MIN_WIDTH, RESULT_MAX_HEIGHT)
+        );
+
+        cfg.result_width = Some(f64::NAN);
+        cfg.result_height = Some(f64::INFINITY);
+        assert_eq!(resolve_result_size(&cfg, 500.0, 440.0), (500.0, 440.0));
+    }
 }

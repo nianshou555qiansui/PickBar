@@ -6,6 +6,16 @@ use tauri::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalSize};
 
+/// Suppress `WindowEvent::Resized` persistence briefly around programmatic window
+/// positioning/sizing so asynchronous OS DPI/layout resize notifications never
+/// overwrite the user's saved dimensions (or lock in default sizes).
+fn suppress_programmatic_result_resize(app: &AppHandle, logical_w: f64, logical_h: f64) {
+    let st = app.state::<crate::AppState>();
+    *st.ignore_result_resize_until.lock().unwrap() =
+        Some(std::time::Instant::now() + std::time::Duration::from_millis(300));
+    *st.last_result_logical_size.lock().unwrap() = (logical_w.round(), logical_h.round());
+}
+
 /// Global display bounds expressed in LOGICAL POINTS, in the same coordinate
 /// space as `CGEventGetLocation` (main display top-left = origin, Y grows down,
 /// negative coords allowed for displays placed left/above the main one).
@@ -170,11 +180,13 @@ pub fn position_near_cursor(
             // Everything below is in LOGICAL POINTS — the same space as the
             // CGEvent cursor anchor. Never multiply by scale here.
             let (mon_x, mon_y, mon_w, mon_h) = macos_monitor_for_point(cursor_x, cursor_y);
-            let w = logical_w.max(1.0);
-            let h = logical_h.max(1.0);
             let margin = 12.0f64;
             let menu_pad = 26.0f64; // top menu bar / safe inset, in points
             let gap = 14.0f64;
+            let max_w = (mon_w as f64 - margin * 2.0).max(1.0);
+            let max_h = (mon_h as f64 - margin - menu_pad * 2.0).max(1.0);
+            let w = logical_w.max(1.0).min(max_w);
+            let h = logical_h.max(1.0).min(max_h);
 
             let mut x = cursor_x as f64 - w / 2.0;
             let mut y = if prefer_above {
@@ -208,6 +220,9 @@ pub fn position_near_cursor(
             // first lets Tauri update the window's scale factor to the target
             // monitor so the following logical resize produces a viewport
             // that exactly matches the window frame on every display.
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, w, h);
+            }
             let _ = win.set_position(LogicalPosition::new(x, y));
             let _ = win.set_size(LogicalSize::new(w, h));
 
@@ -216,6 +231,9 @@ pub fn position_near_cursor(
                 let _ = win.set_focus();
             } else {
                 show_without_stealing_focus(&win, 0, 0, 0, 0);
+            }
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, w, h);
             }
         }
 
@@ -244,11 +262,14 @@ pub fn position_near_cursor(
                 }
             }
 
-            let phys_w = (logical_w * scale).round() as i32;
-            let phys_h = (logical_h * scale).round() as i32;
             let margin = (12.0 * scale).round() as i32;
             let taskbar_pad = (52.0 * scale).round() as i32;
             let gap = (14.0 * scale).round() as i32;
+
+            let max_phys_w = (mon_w - margin * 2).max(1);
+            let max_phys_h = (mon_h - margin - taskbar_pad).max(1);
+            let phys_w = ((logical_w * scale).round() as i32).min(max_phys_w);
+            let phys_h = ((logical_h * scale).round() as i32).min(max_phys_h);
 
             let mut x = cursor_x - phys_w / 2;
             let mut y = if prefer_above {
@@ -271,6 +292,11 @@ pub fn position_near_cursor(
             x = x.clamp(min_x, max_x);
             y = y.clamp(min_y, max_y);
 
+            let eff_logical_w = phys_w as f64 / scale;
+            let eff_logical_h = phys_h as f64 / scale;
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, eff_logical_w, eff_logical_h);
+            }
             let _ = win.set_size(PhysicalSize::new(phys_w as u32, phys_h as u32));
             let _ = win.set_position(PhysicalPosition::new(x, y));
 
@@ -279,6 +305,9 @@ pub fn position_near_cursor(
                 let _ = win.set_focus();
             } else {
                 show_without_stealing_focus(&win, x, y, phys_w, phys_h);
+            }
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, eff_logical_w, eff_logical_h);
             }
         }
     });
@@ -653,15 +682,29 @@ pub fn position_center_active_monitor(
                     (0, 0, 1920, 1080)
                 });
 
-            let w = logical_w.max(1.0);
-            let h = logical_h.max(1.0);
-            let x = mx as f64 + (mw as f64 - w) / 2.0;
-            let y = my as f64 + (mh as f64 - h) * 0.36;
+            let margin = 12.0f64;
+            let menu_pad = 26.0f64;
+            let max_w = (mw as f64 - margin * 2.0).max(1.0);
+            let max_h = (mh as f64 - margin - menu_pad * 2.0).max(1.0);
+            let w = logical_w.max(1.0).min(max_w);
+            let h = logical_h.max(1.0).min(max_h);
+            let min_x = mx as f64 + margin;
+            let max_x = (mx as f64 + mw as f64 - w - margin).max(min_x);
+            let min_y = my as f64 + margin + menu_pad;
+            let max_y = (my as f64 + mh as f64 - h - menu_pad).max(min_y);
+            let x = (mx as f64 + (mw as f64 - w) / 2.0).clamp(min_x, max_x);
+            let y = (my as f64 + (mh as f64 - h) * 0.36).clamp(min_y, max_y);
 
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, w, h);
+            }
             let _ = win.set_position(LogicalPosition::new(x, y));
             let _ = win.set_size(LogicalSize::new(w, h));
             let _ = win.show();
             let _ = win.set_focus();
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, w, h);
+            }
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -706,15 +749,32 @@ pub fn position_center_active_monitor(
                 }
             }
 
-            let phys_w = (logical_w * scale).round() as i32;
-            let phys_h = (logical_h * scale).round() as i32;
-            let x = mon_x + (mon_w - phys_w) / 2;
-            let y = mon_y + ((mon_h - phys_h) as f64 * 0.36).round() as i32;
+            let margin = (12.0 * scale).round() as i32;
+            let taskbar_pad = (52.0 * scale).round() as i32;
+            let max_phys_w = (mon_w - margin * 2).max(1);
+            let max_phys_h = (mon_h - margin - taskbar_pad).max(1);
+            let phys_w = ((logical_w * scale).round() as i32).min(max_phys_w);
+            let phys_h = ((logical_h * scale).round() as i32).min(max_phys_h);
 
+            let min_x = mon_x + margin;
+            let max_x = (mon_x + mon_w - phys_w - margin).max(min_x);
+            let min_y = mon_y + margin;
+            let max_y = (mon_y + mon_h - phys_h - taskbar_pad).max(min_y);
+            let x = (mon_x + (mon_w - phys_w) / 2).clamp(min_x, max_x);
+            let y = (mon_y + ((mon_h - phys_h) as f64 * 0.36).round() as i32).clamp(min_y, max_y);
+
+            let eff_logical_w = phys_w as f64 / scale;
+            let eff_logical_h = phys_h as f64 / scale;
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, eff_logical_w, eff_logical_h);
+            }
             let _ = win.set_size(PhysicalSize::new(phys_w as u32, phys_h as u32));
             let _ = win.set_position(PhysicalPosition::new(x, y));
             let _ = win.show();
             let _ = win.set_focus();
+            if label == "result" {
+                suppress_programmatic_result_resize(&app_handle, eff_logical_w, eff_logical_h);
+            }
         }
     });
 }
