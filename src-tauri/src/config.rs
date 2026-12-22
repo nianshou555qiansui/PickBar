@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager};
 #[serde(rename_all = "snake_case")]
 pub enum BackendKind {
     Doubao,
+    Bilibili,
     OpenAiCompatible,
 }
 
@@ -64,12 +65,18 @@ fn default_tts_voice() -> String {
     "auto".to_string()
 }
 
+fn default_bilibili_model() -> String {
+    "Index-Translate-35B-A3B".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub enabled: bool,
     pub backend: BackendKind,
     pub doubao_transport: DoubaoTransport,
+    #[serde(default = "default_bilibili_model")]
+    pub bilibili_model: String,
     pub default_target_lang: String,
     pub theme: String,
     pub shortcut: String,
@@ -95,6 +102,7 @@ impl Default for AppConfig {
             enabled: true,
             backend: BackendKind::Doubao,
             doubao_transport: DoubaoTransport::Auto,
+            bilibili_model: default_bilibili_model(),
             default_target_lang: "auto".to_string(),
             theme: "system".to_string(),
             shortcut: "Alt+D".to_string(),

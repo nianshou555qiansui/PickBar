@@ -63,6 +63,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   doubao_http: '豆包直连流式 · 0 后台浏览器',
   doubao_vision: '豆包原生识图 · 0 后台浏览器',
   doubao_webview: '豆包按需通道 · 闲置 90s 释放',
+  bilibili: '哔哩翻译 · Index-Translate',
   cache: '本地热词缓存 · 0ms 秒出',
   history: '本地查词历史',
   openai: '自定义 OpenAI API',
@@ -608,7 +609,7 @@ export function ResultView() {
             </div>
           ) : (
             <div className="empty-hint">
-              在上方输入任意单词或段落并按 <strong>Enter</strong>，直连豆包零缓冲流式输出（支持词典音标、多语种翻译与云端神经朗读）。
+              在上方输入任意单词或段落并按 <strong>Enter</strong>，即可流式翻译或解析（支持词典音标、多语种翻译与语音朗读）。
             </div>
           )}
         </div>
